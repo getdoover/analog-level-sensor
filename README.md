@@ -33,11 +33,11 @@ Key capabilities:
 | Setting | Description | Default |
 |---------|-------------|---------|
 | **AI Pin** | Analog input pin number | *required* |
-| **Sensor Maximum Metres** | Maximum sensor depth (m) | *required* |
+| **Sensor Maximum Level** | Level (m) at the maximum input (4 mA for Radar). Moves with Sensor Minimum Level; it is not the sensor's span | *required* |
 | **Full Level** | Level reading when full (m) | *required* |
 | **Input Units** | Units of the raw input reading | `mA` |
 | **Sensor Min/Max Input** | Sensor output range in the configured input units | `4.0` / `20.0` |
-| **Sensor Min Metres** | Minimum sensor depth (m) | `0.0` |
+| **Sensor Minimum Level** | Level (m) at the minimum input (20 mA for Radar). To read against a gauge board or tank floor, add the sensor's mounting height above it to both levels, e.g. a 0-10 m sensor 1.1 m below the gauge zero is -1.1 / 8.9 | `0.0` |
 | **Empty Level** | Level reading when empty (m) | `0.0` |
 | **Power Pin** | Digital output pin to power the sensor | `null` |
 | **Sensor Type** | Submersible / Radar / Radar Inverted | `Submersible` |
@@ -62,8 +62,8 @@ reading (level, percentage, volume, alarm):
 
 | Value / RPC / tag | Meaning | Range | Default |
 |-------------------|---------|-------|---------|
-| `zero_m` | Minimum level (m): at the minimum input (4 mA); at 20 mA for a Radar | -100 <= zero < span | Sensor Min Metres |
-| `span_m` | Maximum level (m): at the maximum input (20 mA); at 4 mA for a Radar | 0 < span <= 100, above zero | Sensor Maximum Metres |
+| `zero_m` | Minimum level (m): at the minimum input (4 mA); at 20 mA for a Radar | -100 <= zero < span | Sensor Minimum Level |
+| `span_m` | Maximum level (m): at the maximum input (20 mA); at 4 mA for a Radar | 0 < span <= 100, above zero | Sensor Maximum Level |
 | `fluid_density` | kg/m³, scales submersible readings | 500 - 2500 | Fluid Density (1000) |
 
 Always metres, whatever Depth Units is. A Radar reads inverted (4 mA is the maximum

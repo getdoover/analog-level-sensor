@@ -84,8 +84,11 @@ class CommonAnalogLevelSensorConfig(config.Schema):
     )
 
     sensor_max_m = config.Number(
-        "Sensor Maximum Metres",
-        description="Maximum sensor depth (m)",
+        "Sensor Maximum Level",
+        name="sensor_maximum_metres",
+        description=(
+            "Level (m) at Sensor Maximum Input (20 mA; 4 mA for Radar). Not the sensor's span: it moves with Sensor Minimum Level. A 0-10 m sensor 1.1 m below the gauge zero is -1.1 to 8.9."
+        ),
         position=1,
     )
     full_level = config.Number(
@@ -116,8 +119,11 @@ class CommonAnalogLevelSensorConfig(config.Schema):
         position=5,
     )
     sensor_min_m = config.Number(
-        "Sensor Minimum Metres",
-        description="Minimum sensor depth (m). For submersible sensors, the sensor's mounting height above the tank floor (negative if below it)",
+        "Sensor Minimum Level",
+        name="sensor_minimum_metres",
+        description=(
+            "Level (m) at Sensor Minimum Input (4 mA; 20 mA for Radar). To read against a datum such as a gauge board or tank floor, add the sensor's mounting height above it (negative if below) to both this and Sensor Maximum Level."
+        ),
         default=0.0,
         position=6,
     )
