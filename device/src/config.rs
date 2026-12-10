@@ -135,6 +135,17 @@ impl DepthUnit {
     }
 }
 
+/// How much smoothing the raw input gets before it is converted. The device
+/// app only: the processor has no filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ConfigEnum)]
+pub enum SignalFiltering {
+    #[config(rename = "None")]
+    Off,
+    Light,
+    Medium,
+    Heavy,
+}
+
 /// `alarm.AlarmType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ConfigEnum)]
 pub enum AlarmType {
@@ -209,6 +220,9 @@ pub struct RawConfig {
     /// How often to poll the sensor (Hz)
     #[config(default = 1.0)]
     pub polling_frequency: f64,
+    /// Smooths the reading by filtering the raw sensor input. None publishes every sample as it is read. Light, Medium and Heavy settle on a change in about 30 seconds, 3 minutes and 15 minutes. The filter restarts from the first sample after each boot, averaging the samples it has until it settles, and the level, percentage and volume keep their previous values for the first 10 seconds while it does. The raw_level_reading tag and the sensor fault check always use the unfiltered input.
+    #[config(default = SignalFiltering::Off)]
+    pub signal_filtering: SignalFiltering,
 
     /// Send a notification when the reading crosses the alarm point
     #[config(default = false)]
@@ -265,6 +279,7 @@ const POSITIONS: &[(&str, u32)] = &[
     ("ai_pin", 0),
     ("power_pin", 8),
     ("polling_frequency", 9),
+    ("signal_filtering", 25),
     ("alarm_enabled", 17),
     ("alarm_type", 18),
     ("alarm_source", 19),
@@ -515,6 +530,23 @@ pub mod tests {
             make_config(json!({"fluid_density": 1250})).config_fluid_density(),
             1250.0
         );
+    }
+
+    #[test]
+    fn signal_filtering_defaults_to_none() {
+        assert_eq!(
+            make_config(json!({})).raw.signal_filtering,
+            SignalFiltering::Off
+        );
+        for (stored, expected) in [
+            ("None", SignalFiltering::Off),
+            ("Light", SignalFiltering::Light),
+            ("Medium", SignalFiltering::Medium),
+            ("Heavy", SignalFiltering::Heavy),
+        ] {
+            let config = make_config(json!({"signal_filtering": stored}));
+            assert_eq!(config.raw.signal_filtering, expected);
+        }
     }
 
     #[test]

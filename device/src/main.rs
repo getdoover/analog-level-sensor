@@ -33,6 +33,7 @@ mod calibration;
 mod config;
 mod conversion;
 mod device;
+mod filter;
 mod tags;
 mod ui;
 mod util;
@@ -51,6 +52,7 @@ use crate::alarm::Alarm;
 use crate::calibration::{CalibrationConfig, SensorCalibration, UiCmdsWriter};
 use crate::config::DeviceConfig;
 use crate::conversion::{Conversion, FaultTracker, Params};
+use crate::filter::SignalFilter;
 use crate::tags::{DeviceTags, PendingTags};
 use crate::ui::DeviceUi;
 
@@ -91,6 +93,7 @@ struct AnalogLevelSensor {
     ui: DeviceUi,
     plt: Option<PlatformClient>,
     fault: FaultTracker,
+    filter: SignalFilter,
     alarm: Alarm,
     /// Shared with the calibration RPC handlers, which run on their own tasks.
     calibration: Arc<Mutex<SensorCalibration>>,
@@ -194,6 +197,7 @@ impl Application for AnalogLevelSensor {
             ui,
             plt: None,
             fault: FaultTracker::default(),
+            filter: SignalFilter::default(),
             alarm,
             calibration: Arc::new(Mutex::new(calibration)),
             power_at: None,
@@ -295,7 +299,9 @@ impl Application for AnalogLevelSensor {
             &self.config,
             params,
             &mut self.fault,
+            &mut self.filter,
             Some(result),
+            Instant::now(),
             &mut tags,
         );
 

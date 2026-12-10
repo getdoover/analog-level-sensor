@@ -5,9 +5,12 @@
 //! [`TagIo`] the published tags go through, so it is testable without a
 //! device agent.
 
+use std::time::Instant;
+
 use serde_json::Value;
 
 use crate::config::{DeviceConfig, SensorType, WATER_DENSITY};
+use crate::filter::SignalFilter;
 use crate::tags::{self, TagIo};
 use crate::util::round_dp;
 
@@ -241,15 +244,18 @@ fn under_range_margin(config: &DeviceConfig) -> f64 {
 }
 
 /// `CommonAnalogLevelSensorApplication.handle_update`: publish one raw input
-/// sample. Returns the reading the level, percentage and volume were derived
-/// from (the sample, raised to the minimum input in the clamp band), or `None`
-/// when no level was published: no reading, a sensor fault, or an under-range
-/// sample that has not yet become one.
+/// sample, taken at `now`. Returns the reading the level, percentage and
+/// volume were derived from (the sample, raised to the minimum input in the
+/// clamp band, then through Signal Filtering), or `None` when no level was
+/// published: no reading, a sensor fault, an under-range sample that has not
+/// yet become one, or Signal Filtering still warming up.
 pub fn handle_update(
     config: &DeviceConfig,
     params: Params,
     fault: &mut FaultTracker,
+    filter: &mut SignalFilter,
     result: Option<f64>,
+    now: Instant,
     tags: &mut dyn TagIo,
 ) -> Option<f64> {
     // pydoover logs this at INFO; at 40 Hz that is most of a CM4 core's worth
@@ -283,16 +289,28 @@ pub fn handle_update(
             Value::from(fault.message(config)),
         );
         tags.set(tags::SENSOR_FAULT_HIDDEN, Value::Bool(false));
+        // What the filter held is from before the fault: the first good
+        // sample after it starts a fresh estimate.
+        filter.reset();
         return None;
     }
     if under_range {
-        // Not a fault yet: hold the values already published.
+        // Not a fault yet: hold the values already published. The sample
+        // stays out of the filter too, so a spike does not drag it down.
         return None;
     }
 
     // Within the margin below the minimum is a healthy sensor at the end of
     // its range, so it reads as the minimum input.
-    let reading = result.max(minimum);
+    let reading = filter.update(config.raw.signal_filtering, result.max(minimum), now);
+    tags.set(tags::SENSOR_FAULT, Value::Null);
+    tags.set(tags::SENSOR_FAULT_HIDDEN, Value::Bool(true));
+    if filter.warming_up(now) {
+        // Too few samples behind the estimate to publish: the level tags keep
+        // what they held (the last value before a restart, nothing after a
+        // fault) until the warm-up is over.
+        return None;
+    }
     let conv = Conversion::new(config, params);
     let level = conv.level_reading(reading);
 
@@ -310,8 +328,6 @@ pub fn handle_update(
     // Always publish volume so peers can show it; hide_volume and Reading Type
     // only affect this app's own gauge.
     tags.set(tags::LEVEL_VOLUME, opt(conv.volume(reading)));
-    tags.set(tags::SENSOR_FAULT, Value::Null);
-    tags.set(tags::SENSOR_FAULT_HIDDEN, Value::Bool(true));
     Some(reading)
 }
 
@@ -330,6 +346,9 @@ pub mod tests {
     pub struct App {
         pub config: DeviceConfig,
         pub fault: FaultTracker,
+        pub filter: SignalFilter,
+        /// The time of the next sample; each one is a second after the last.
+        pub now: Instant,
         pub tags: FakeTags,
     }
 
@@ -347,6 +366,8 @@ pub mod tests {
             Self {
                 config: make_config(base),
                 fault: FaultTracker::default(),
+                filter: SignalFilter::default(),
+                now: Instant::now(),
                 tags: FakeTags::default(),
             }
         }
@@ -359,7 +380,17 @@ pub mod tests {
 
         pub fn update(&mut self, r: Option<f64>) -> Option<f64> {
             let params = Params::from_config(&self.config);
-            handle_update(&self.config, params, &mut self.fault, r, &mut self.tags)
+            let now = self.now;
+            self.now += std::time::Duration::from_secs(1);
+            handle_update(
+                &self.config,
+                params,
+                &mut self.fault,
+                &mut self.filter,
+                r,
+                now,
+                &mut self.tags,
+            )
         }
 
         pub fn conv(&self) -> Conversion<'_> {
@@ -513,6 +544,118 @@ pub mod tests {
         app.feed(&[0.0; 3]);
         assert_eq!(app.tags.value(tags::SENSOR_FAULT), Value::Null);
         assert_eq!(app.tags.value(tags::LEVEL_FILLED_PERCENTAGE), json!(0.0));
+    }
+
+    fn level(app: &App) -> f64 {
+        app.tags.value(tags::LEVEL_READING).as_f64().unwrap()
+    }
+
+    #[test]
+    fn filtering_smooths_the_level_but_not_the_raw_tag() {
+        let mut app = App::new(json!({"signal_filtering": "Heavy"}));
+        for _ in 0..20 {
+            app.feed(&[13.0, 11.0]);
+        }
+        assert!((level(&app) - 5.0).abs() < 0.02, "{}", level(&app));
+        assert_eq!(app.tags.value(tags::RAW_LEVEL_READING), json!(11.0));
+        // Percentage and volume come from the same filtered input.
+        let pct = app.tags.value(tags::LEVEL_FILLED_PERCENTAGE);
+        assert!((pct.as_f64().unwrap() - 50.0).abs() < 0.2);
+        let volume = app.tags.value(tags::LEVEL_VOLUME);
+        assert!((volume.as_f64().unwrap() - 500.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn handle_update_returns_the_filtered_reading() {
+        let mut app = App::new(json!({"signal_filtering": "Heavy"}));
+        app.feed(&[12.0; 5]);
+        app.feed(&[14.0; 5]);
+        let reading = app.update(Some(13.0)).unwrap();
+        assert!((reading - 13.0).abs() < 0.05, "{reading}");
+    }
+
+    #[test]
+    fn filtering_none_is_the_unfiltered_behaviour() {
+        let mut app = App::new(json!({"signal_filtering": "None"}));
+        app.feed(&[12.0, 20.0]);
+        assert_eq!(app.tags.value(tags::LEVEL_READING), json!(10.0));
+    }
+
+    #[test]
+    fn an_under_range_spike_stays_out_of_the_filter() {
+        let mut app = App::new(json!({"signal_filtering": "Heavy"}));
+        app.feed(&[12.0, 0.5, 12.0, 0.5, 12.0]);
+        app.feed(&[12.0; 10]);
+        assert_eq!(level(&app), 5.0);
+    }
+
+    #[test]
+    fn the_filter_restarts_after_a_sensor_fault() {
+        let mut app = App::new(json!({"signal_filtering": "Heavy"}));
+        app.feed(&[12.0; 15]);
+        assert_eq!(level(&app), 5.0);
+        app.feed(&[UNDER_RANGE; 3]);
+        assert_eq!(app.levels(), nulls());
+        // Recovered at a different level: the third good sample clears the
+        // fault and restarts the filter, which warms up again.
+        app.feed(&[20.0; 3]);
+        assert_eq!(app.tags.value(tags::SENSOR_FAULT), Value::Null);
+        assert_eq!(app.levels(), nulls());
+        // No ramp from the old 5 m.
+        app.feed(&[20.0; 10]);
+        assert_eq!(level(&app), 10.0);
+    }
+
+    #[test]
+    fn the_clamp_band_is_filtered_as_the_minimum_input() {
+        let mut app = App::new(json!({"signal_filtering": "Medium"}));
+        app.feed(&[3.9; 11]);
+        assert_eq!(level(&app), 0.0);
+    }
+
+    #[test]
+    fn filtering_holds_the_level_tags_while_it_warms_up() {
+        let mut app = App::new(json!({"signal_filtering": "Medium"}));
+        // What the last run left behind.
+        app.tags.set(tags::LEVEL_READING, json!(7.5));
+        // Ten samples a second apart: 0 s to 9 s.
+        for _ in 0..10 {
+            assert_eq!(app.update(Some(12.0)), None);
+        }
+        assert_eq!(app.tags.value(tags::LEVEL_READING), json!(7.5));
+        assert_eq!(app.tags.value(tags::RAW_LEVEL_READING), json!(12.0));
+        assert_eq!(app.tags.value(tags::SENSOR_FAULT_HIDDEN), json!(true));
+        // The sample at 10 s publishes.
+        assert_eq!(app.update(Some(12.0)), Some(12.0));
+        assert_eq!(level(&app), 5.0);
+    }
+
+    #[test]
+    fn the_first_published_value_averages_the_warm_up_samples() {
+        let mut app = App::new(json!({"signal_filtering": "Heavy"}));
+        for _ in 0..5 {
+            app.feed(&[13.0, 11.0]);
+        }
+        let reading = app.update(Some(12.0)).unwrap();
+        assert!((reading - 12.0).abs() < 0.05, "{reading}");
+    }
+
+    #[test]
+    fn a_dead_loop_still_faults_during_the_warm_up() {
+        let mut app = App::new(json!({"signal_filtering": "Medium"}));
+        app.feed(&[12.0; 2]);
+        app.feed(&[UNDER_RANGE; 3]);
+        assert_eq!(
+            app.tags.value(tags::SENSOR_FAULT),
+            json!(tags::SENSOR_FAULT_UNDER_RANGE)
+        );
+    }
+
+    #[test]
+    fn no_filtering_has_no_warm_up() {
+        let mut app = App::new(json!({}));
+        assert_eq!(app.update(Some(12.0)), Some(12.0));
+        assert_eq!(level(&app), 5.0);
     }
 
     #[test]
