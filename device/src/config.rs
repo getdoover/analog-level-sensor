@@ -161,7 +161,8 @@ pub struct RawConfig {
     /// Which reading to display and alarm on: the level/depth, the filled percentage, or the volume. Focuses the UI on that single reading and points the alarm at it.
     #[config(default = ReadingType::Percentage)]
     pub reading_type: ReadingType,
-    /// Maximum sensor depth (m)
+    /// Level (m) at Sensor Maximum Input (20 mA; 4 mA for Radar). Not the sensor's span: it moves with Sensor Minimum Level. A 0-10 m sensor 1.1 m below the gauge zero is -1.1 to 8.9.
+    #[config(title = "Sensor Maximum Level", name = "sensor_maximum_metres")]
     pub sensor_maximum_metres: f64,
     /// Level reading when full (m)
     pub full_level: f64,
@@ -182,8 +183,8 @@ pub struct RawConfig {
         default = 20.0
     )]
     pub sensor_maximum_ma: f64,
-    /// Minimum sensor depth (m). For submersible sensors, the sensor's mounting height above the tank floor (negative if below it)
-    #[config(default = 0.0)]
+    /// Level (m) at Sensor Minimum Input (4 mA; 20 mA for Radar). To read against a datum such as a gauge board or tank floor, add the sensor's mounting height above it (negative if below) to both this and Sensor Maximum Level.
+    #[config(title = "Sensor Minimum Level", name = "sensor_minimum_metres", default = 0.0)]
     pub sensor_minimum_metres: f64,
     /// Level reading when empty (m)
     #[config(default = 0.0)]
@@ -244,7 +245,7 @@ pub struct RawConfig {
     #[config(title = "Alarm Re-notify Interval (s)", default = 900.0, min = 0.0)]
     pub alarm_renotify_interval_s: f64,
 
-    /// Let operators set the zero (minimum level), span (maximum level) and fluid density on site, from the Sensor Calibration section of this app and the local HMI, without a redeploy. The Sensor Minimum Metres, Sensor Maximum Metres and Fluid Density above become the defaults that Reset to configured values returns to.
+    /// Let operators set the zero (minimum level), span (maximum level) and fluid density on site, from the Sensor Calibration section of this app and the local HMI, without a redeploy. The Sensor Minimum Level, Sensor Maximum Level and Fluid Density above become the defaults that Reset to configured values returns to.
     #[config(
         title = "Operator Sensor Calibration",
         name = "operator_calibration_enabled",
