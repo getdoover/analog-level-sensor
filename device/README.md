@@ -15,6 +15,16 @@ behaviour:
   (1–4 mA on 4–20 mA) reads as the minimum; only a dead loop (< 1 mA) raises
   `sensor_fault` after 3 samples, clears the derived tags, shows the warning,
   and takes 3 good samples to clear ("Sensor input back in range");
+- Signal Filtering (`src/filter.rs`, not in the Python app): None / Light /
+  Medium / Heavy, a Kalman filter on the input in mA with a settled time
+  constant of 10 s / 60 s / 300 s at any Polling Frequency. It runs after the
+  fault check and before the conversion, so level, percentage, volume and the
+  alarm are filtered and `raw_level_reading` is not. Nothing is kept across a
+  restart: the first sample seeds it and it averages until it settles. A
+  sensor fault or a change of profile restarts it. For the first 10 s after
+  each start (`WARM_UP`) the level, percentage and volume tags are left as
+  they were and the alarm is not checked, so the first value published is an
+  average rather than one sample;
 - the alarm (`ALARM_SYSTEM.md`): Greater Than / Less Than / Allowed Range on
   the Reading Type (or the deprecated Alarm Source for a legacy null), grace
   period, re-notify interval, per-depth-unit slider keys, sent as the declared

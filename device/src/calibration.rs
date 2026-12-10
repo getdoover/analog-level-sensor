@@ -1267,7 +1267,15 @@ pub mod tests {
 
         fn update(&mut self, fault: &mut FaultTracker, reading: f64) -> Option<f64> {
             let p = self.app_params();
-            handle_update(&self.config, p, fault, Some(reading), &mut self.tags)
+            handle_update(
+                &self.config,
+                p,
+                fault,
+                &mut crate::filter::SignalFilter::default(),
+                Some(reading),
+                std::time::Instant::now(),
+                &mut self.tags,
+            )
         }
     }
 
